@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock Split Explorer: event study</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<style>
+  :root { --ink:#1F2430; --muted:#5B6475; --line:#E3E7EE; --bg:#F6F7F9; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:Calibri, "Segoe UI", Arial, sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:18px 28px 4px; } h1 { margin:0; font-size:24px; } h2 { font-size:18px; margin:22px 0 8px; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:14px; }
+  .wrap { padding:0 28px 28px; }
+  .bar { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin:10px 0; }
+  label { display:block; font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-bottom:3px; }
+  select, input { padding:7px 8px; border:1px solid #CBD2DC; border-radius:6px; font:inherit; font-size:15px; background:white; }
+  input[type=number] { width:90px; }
+  .kpis { display:grid; grid-template-columns:repeat(6, 1fr); gap:10px; }
+  .kpi { background:white; border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .kpi .v { font-size:22px; font-weight:700; } .kpi .l { font-size:12px; color:var(--muted); }
+  .card { background:white; border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .g2 { display:grid; grid-template-columns:1.4fr 1fr; gap:14px; margin-top:14px; }
+  .note { font-size:12px; color:var(--muted); margin-top:8px; line-height:1.4; }
+  @media (max-width: 1050px) { .g2 { grid-template-columns:1fr; } .kpis { grid-template-columns:repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Stock Split Explorer: what happens to the price before and after a split?</h1>
+  <p>Event study on every split in my 85-company universe. Abnormal returns against each stock's home-market index; pick the events and the window.</p>
+</header>
+<div class="wrap">
+  <h2>1. Event study</h2>
+  <div class="bar">
+    <div><label>Split type</label><select id="kind"><option value="forward">Forward (1.5-for-1 or more)</option><option value="bonus">Bonus issues (below 1.5-for-1)</option><option value="reverse">Reverse</option><option value="all">All</option></select></div>
+    <div><label>Listing</label><select id="listing"><option value="all">All</option><option value="US-listed">US-listed and ADRs</option><option value="home market">Home market</option></select></div>
+    <div><label>From year</label><input id="y0" type="number" value="1980"></div>
+    <div><label>To year</label><input id="y1" type="number" value="2026"></div>
+    <div><label>Model</label><select id="model"><option value="ba">Beta-adjusted (no intercept)</option><option value="mm">Market model</option><option value="ma">Market-adjusted</option></select></div>
+    <div><label>Window from</label><input id="a" type="number" value="-1"></div>
+    <div><label>to</label><input id="b" type="number" value="1"></div>
+  </div>
+  <div class="kpis" id="kpis"></div>
+  <div class="g2">
+    <div class="card"><div id="caar" style="height:400px"></div></div>
+    <div class="card"><div id="hist" style="height:400px"></div></div>
+  </div>
+  <div class="note">t: cross-sectional t-test of the mean CAR. BMP: Boehmer, Musumeci and Poulsen (1991) test on CARs standardised by each stock's estimation-window volatility, robust to event-induced variance. Sign: share of positive CARs against 50%.</div>
+  <h2>2. One split</h2>
+  <div class="bar"><div><label>Event</label><select id="ev" style="min-width:320px"></select></div></div>
+  <div class="g2">
+    <div class="card"><div id="px" style="height:360px"></div></div>
+    <div class="card"><div id="car1" style="height:360px"></div></div>
+  </div>
+</div>
+<script>
+const CFG = /*CFG*/{};
+const PRE = CFG.meta.pre, POST = CFG.meta.post, EV = CFG.events;
+// ---------- statistics (mirrors src/events.py) ----------
+function filterEvents(f) {
+  return EV.filter(e => (f.k === undefined || f.k === "all" || e.k === f.k) && (f.l === undefined || f.l === "all" || e.l === f.l) &&
+    (f.from === undefined || e.d >= f.from) && (f.to === undefined || e.d <= f.to));
+}
+function windowStats(evs, model, a, b) {
+  const car = [], scar = [], L = b - a + 1;
+  for (const e of evs) { const ar = e["ar_" + model]; let s = 0, ok = true;
+    for (let d = a; d <= b; d++) { const v = ar[d + PRE]; if (v === null) { ok = false; break; } s += v; }
+    if (ok) { car.push(s); scar.push(s / (e["s_" + model] * Math.sqrt(L))); } }
+  const n = car.length; if (n < 3) return {n};
+  const mean = car.reduce((x, y) => x + y, 0) / n, sd = Math.sqrt(car.reduce((x, y) => x + (y - mean) ** 2, 0) / (n - 1));
+  const ms = scar.reduce((x, y) => x + y, 0) / n, ss = Math.sqrt(scar.reduce((x, y) => x + (y - ms) ** 2, 0) / (n - 1));
+  const pos = car.filter(x => x > 0).length, sorted = [...car].sort((x, y) => x - y);
+  const median = n % 2 ? sorted[(n - 1) / 2] : 0.5 * (sorted[n / 2 - 1] + sorted[n / 2]);
+  const t = mean / (sd / Math.sqrt(n)), bmp = ms / (ss / Math.sqrt(n)), z = (pos - 0.5 * n) / Math.sqrt(0.25 * n);
+  return {n, mean_car: mean, median_car: median, sd, t, bmp_t: bmp, positive: pos, share_positive: pos / n, z_sign: z, car};
+}
+function caarPath(evs, model) {
+  const days = PRE + POST + 1, n = new Array(days).fill(0), aar = new Array(days).fill(0), se = new Array(days).fill(0);
+  for (let j = 0; j < days; j++) {
+    let s = 0, c = 0; for (const e of evs) { const v = e["ar_" + model][j]; if (v !== null) { s += v; c++; } }
+    const m = c ? s / c : NaN; let q = 0; for (const e of evs) { const v = e["ar_" + model][j]; if (v !== null) q += (v - m) ** 2; }
+    n[j] = c; aar[j] = m; se[j] = c > 1 ? Math.sqrt(q / (c - 1)) / Math.sqrt(c) : NaN;
+  }
+  let run = 0; const caar = aar.map(v => (run += v));
+  return {n, aar, caar, aar_se: se};
+}
+window.__api = {filterEvents, windowStats, caarPath};
+
+// ---------- page ----------
+const $ = id => document.getElementById(id);
+const lay = (title, x, y, extra = {}) => ({title: {text: title, font: {size: 15, color: "#1F2430"}, x: 0.02}, margin: {l: 55, r: 15, t: 45, b: 45},
+  paper_bgcolor: "white", plot_bgcolor: "white", font: {family: "Calibri, Arial", color: "#5B6475", size: 12},
+  xaxis: {title: x, gridcolor: "#E3E7EE"}, yaxis: {title: y, gridcolor: "#E3E7EE", zerolinecolor: "#9AA3B2"}, legend: {orientation: "h", y: -0.22}, ...extra});
+const cp = {displayModeBar: false, responsive: true};
+const pct = (x, d = 2) => Number.isFinite(x) ? (x * 100).toFixed(d) + "%" : "n/a";
+function study() {
+  const f = {k: $("kind").value, l: $("listing").value, from: `${$("y0").value}-01-01`, to: `${$("y1").value}-12-31`};
+  const model = $("model").value, a = Math.max(-PRE, +$("a").value), b = Math.min(POST, Math.max(a, +$("b").value));
+  const evs = filterEvents(f), st = windowStats(evs, model, a, b), p = caarPath(evs, model);
+  const K = [[`${evs.length}`, "Splits selected"], [`${st.n}`, `With data for [${a}, ${b}]`], [pct(st.mean_car), "Mean CAR"], [pct(st.median_car), "Median CAR"],
+             [st.n >= 3 ? `${st.t.toFixed(2)} / ${st.bmp_t.toFixed(2)}` : "n/a", "t-stat / BMP t-stat"], [st.n >= 3 ? `${(st.share_positive * 100).toFixed(0)}%` : "n/a", "Share of CARs above zero"]];
+  $("kpis").innerHTML = K.map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+  const days = []; for (let d = -PRE; d <= POST; d++) days.push(d);
+  let cs = 0; const band = p.aar_se.map(s => Math.sqrt(cs += (Number.isFinite(s) ? s * s : 0)));
+  Plotly.react("caar", [{x: days, y: p.caar.map((v, i) => (v + 1.96 * band[i]) * 100), line: {width: 0}, showlegend: false, hoverinfo: "skip"},
+                        {x: days, y: p.caar.map((v, i) => (v - 1.96 * band[i]) * 100), fill: "tonexty", fillcolor: "rgba(0,121,140,0.15)", line: {width: 0}, name: "95% band"},
+                        {x: days, y: p.caar.map(v => v * 100), name: "CAAR", line: {color: "#00798C", width: 3}}],
+    lay(`Cumulative average abnormal return (${({mm: "market model", ba: "beta-adjusted", ma: "market-adjusted"})[model]})`, "trading days from the ex-date", "%",
+      {shapes: [{type: "rect", x0: a - 0.5, x1: b + 0.5, y0: 0, y1: 1, yref: "paper", fillcolor: "rgba(217,130,43,0.12)", line: {width: 0}},
+                {type: "line", x0: 0, x1: 0, y0: 0, y1: 1, yref: "paper", line: {color: "#1F2430", dash: "dash"}}]}), cp);
+  Plotly.react("hist", st.n >= 3 ? [{x: st.car.map(v => v * 100), type: "histogram", nbinsx: 30, marker: {color: "#00798C"}}] : [],
+    lay(`CAR over [${a}, ${b}] by split`, "CAR (%)", "splits", {shapes: [{type: "line", x0: 0, x1: 0, y0: 0, y1: 1, yref: "paper", line: {color: "#1F2430", dash: "dot"}}]}), cp);
+}
+EV.map((e, i) => [e, i]).sort((x, y) => (x[0].t + x[0].d).localeCompare(y[0].t + y[0].d)).forEach(([e, i]) => {
+  const o = document.createElement("option"); o.value = i; o.textContent = `${e.t}  ${e.d}  ${e.ratio >= 1 ? e.ratio.toFixed(e.ratio % 1 ? 2 : 0) + "-for-1" : "1-for-" + (1 / e.ratio).toFixed(0)} (${e.k})`; $("ev").appendChild(o); });
+const nvda = EV.findIndex(e => e.t === "NVDA" && e.d >= "2024-01-01"); if (nvda >= 0) $("ev").value = nvda;
+function one() {
+  const e = EV[+$("ev").value], dd = []; for (let d = -120; d <= 120; d++) dd.push(d);
+  Plotly.react("px", [{x: dd, y: e.nom, name: "price as traded", line: {color: "#1F2430", width: 2}},
+                      {x: dd, y: e.nom.map((v, i) => v === null ? null : (dd[i] < 0 ? v / e.ratio : v)), name: "adjusted for the split", line: {color: "#00798C", width: 2, dash: "dot"}}],
+    lay(`${e.t}: nominal price ${e.pb.toFixed(2)} before, ${e.pa.toFixed(2)} on the ex-date`, "trading days from the ex-date", "price (local currency)",
+      {shapes: [{type: "line", x0: 0, x1: 0, y0: 0, y1: 1, yref: "paper", line: {color: "#B3412E", dash: "dash"}}]}), cp);
+  const days = []; for (let d = -PRE; d <= POST; d++) days.push(d);
+  let s = 0; const c1 = e.ar_mm.map(v => v === null ? null : (s += v) * 100); s = 0; const c2 = e.ar_ma.map(v => v === null ? null : (s += v) * 100);
+  Plotly.react("car1", [{x: days, y: c1, name: "market model", line: {color: "#00798C", width: 2.5}}, {x: days, y: c2, name: "market-adjusted", line: {color: "#D9822B", width: 1.5, dash: "dot"}}],
+    lay("Cumulative abnormal return of this split", "trading days from the ex-date", "%", {shapes: [{type: "line", x0: 0, x1: 0, y0: 0, y1: 1, yref: "paper", line: {color: "#1F2430", dash: "dash"}}]}), cp);
+}
+["kind", "listing", "y0", "y1", "model", "a", "b"].forEach(id => $(id).onchange = study); $("ev").onchange = one;
+study(); one();
+</script>
+</body>
+</html>

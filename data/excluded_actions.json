@@ -1,0 +1,16 @@
+{
+ "note": "Yahoo Finance records some spin-offs and capital returns as 'stock splits' (the ratio is its price adjustment factor). They are not splits and are excluded, as is any ratio within 2% of 1 (rights issues and scrip adjustments).",
+ "min_distance_from_one": 0.02,
+ "events": [
+  {"yahoo": "GE", "date": "2019-02-26", "reason": "spin-off: GE Transportation merged into Wabtec, shares distributed to GE holders"},
+  {"yahoo": "GE", "date": "2023-01-04", "reason": "spin-off: GE HealthCare"},
+  {"yahoo": "GE", "date": "2024-04-02", "reason": "spin-off: GE Vernova"},
+  {"yahoo": "PFE", "date": "2020-11-17", "reason": "spin-off: Upjohn, combined with Mylan as Viatris"},
+  {"yahoo": "IBM", "date": "2021-11-04", "reason": "spin-off: Kyndryl"},
+  {"yahoo": "NVS", "date": "2019-04-09", "reason": "spin-off: Alcon"},
+  {"yahoo": "AXP", "date": "1994-05-31", "reason": "spin-off: Lehman Brothers"},
+  {"yahoo": "AXP", "date": "2005-10-03", "reason": "spin-off: Ameriprise Financial"},
+  {"yahoo": "BHP", "date": "2022-06-02", "reason": "distribution of Woodside shares after the petroleum merger"},
+  {"yahoo": "ASML", "date": "2007-10-01", "reason": "synthetic share buyback: capital repayment combined with a share consolidation"}
+ ]
+}
